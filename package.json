@@ -1,0 +1,16 @@
+{
+  "name": "yanikawa-vtuber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "やにかわの PNGTuber（マイクの音で口パクする立ち絵）",
+  "scripts": {
+    "prestart": "node scripts/fetch-model.mjs",
+    "start": "node server.mjs",
+    "frames": "node scripts/build-frames.mjs"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "sharp": "^0.35.6"
+  }
+}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>やにかわ VTuber</title>
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<button id="gear" type="button" title="設定を出す（H）" aria-label="設定を出す">⚙</button>
+
+<aside id="panel" aria-label="設定">
+  <header>
+    <h1>やにかわ VTuber</h1>
+    <button id="hide" type="button" title="かくす（H）">かくす</button>
+  </header>
+
+  <section>
+    <h2>マイク</h2>
+    <button id="mic-btn" type="button" class="primary">マイクを使う</button>
+    <p id="mic-status" class="note">まだ聞いていない</p>
+    <select id="mic-select" aria-label="使うマイク" hidden></select>
+    <div class="meter" id="meter" aria-hidden="true">
+      <i id="meter-bar"></i><b id="mark1"></b><b id="mark2"></b>
+    </div>
+    <label>口が開きはじめる音量 <output id="t1-out"></output>
+      <input id="t1" type="range" min="0.05" max="0.95" step="0.01">
+    </label>
+    <label>口が大きく開く音量 <output id="t2-out"></output>
+      <input id="t2" type="range" min="0.05" max="0.98" step="0.01">
+    </label>
+    <label>マイクの感度 <output id="gain-out"></output>
+      <input id="gain" type="range" min="-12" max="24" step="1">
+    </label>
+    <p class="note">しゃべりながら、メーターの線（｜）をまたぐように合わせる。<kbd>M</kbd> を押しているあいだは、マイクなしで口パクを試せる。</p>
+  </section>
+
+  <section>
+    <h2>カメラ</h2>
+    <button id="cam-btn" type="button" class="primary">カメラで動かす</button>
+    <p id="cam-status" class="note">使っていない</p>
+    <select id="cam-select" aria-label="使うカメラ" hidden></select>
+    <label>動きの大きさ <output id="move-out"></output>
+      <input id="move" type="range" min="0" max="2" step="0.05">
+    </label>
+    <div class="row">
+      <button id="center" type="button">いまの姿勢を正面にする（C）</button>
+    </div>
+    <p class="note">顔のかたむきと向きをまねる。動くのは頭だけで、体は動かない（まばたきは自動、口はマイク）。カメラの映像は、この画面のどこにも出さない。パソコンの中だけで処理して、外にも送らない。</p>
+  </section>
+
+  <section>
+    <h2>配信に出す</h2>
+    <p class="note" style="margin-top:0">やにかわだけが映る画面（設定もボタンも出ない。背景は透明）。この画面は開いたままにして、下のアドレスを OBS の「ブラウザ」ソースに入れる。</p>
+    <div class="row">
+      <input id="view-url" type="text" readonly aria-label="配信用の画面のアドレス">
+      <button id="view-copy" type="button">コピー</button>
+    </div>
+    <p id="view-status" class="note">配信用の画面: まだ開かれていない</p>
+    <div class="row">
+      <button id="view-open" type="button">ためしに別のウィンドウで見る</button>
+    </div>
+    <p class="note">Discord には、OBS の「仮想カメラ開始」を押してから、Discord のカメラで「OBS Virtual Camera」を選ぶ。</p>
+  </section>
+
+  <section>
+    <h2>きせかえ・耳</h2>
+    <div class="row" id="outfit-row" role="group" aria-label="きせかえ" style="margin-top:0"></div>
+    <label class="check"><input id="ears" type="checkbox"> 耳が勝手に動く（ぴこぴこ）</label>
+    <div class="row">
+      <button id="ear-p" type="button" title="両耳をぴこぴこ動かす">耳をぴこぴこ（W）</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>見た目</h2>
+    <div class="row" id="bg-row" role="group" aria-label="背景">
+      <button type="button" data-bg="dark">暗い</button>
+      <button type="button" data-bg="green">緑</button>
+      <button type="button" data-bg="magenta">マゼンタ</button>
+      <button type="button" data-bg="blue">青</button>
+      <button type="button" data-bg="clear">透明</button>
+    </div>
+    <label>大きさ <output id="scale-out"></output>
+      <input id="scale" type="range" min="0.2" max="2.5" step="0.01">
+    </label>
+    <label class="check"><input id="flip" type="checkbox"> 左右を反転</label>
+    <label class="check"><input id="smoke" type="checkbox"> タバコの煙</label>
+    <label class="check"><input id="sway" type="checkbox"> ゆれ（呼吸・しゃべると弾む）</label>
+    <label class="check"><input id="idle" type="checkbox"> だまっていると、たまに一服する</label>
+    <div class="row">
+      <button id="ippuku" type="button">一服する（Space）</button>
+      <button id="reset" type="button">位置をもどす</button>
+    </div>
+    <p class="note">ドラッグで移動、ホイールで拡大・縮小。<kbd>H</kbd> でこの設定をかくす。</p>
+  </section>
+</aside>
+
+<div id="tap" hidden>画面をクリックすると、マイクを聞きはじめる</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
