@@ -13,6 +13,8 @@
  *  3. 体は土台の1枚をそのまま使い、差分からは「目のまわり」「口のまわり」だけを、ふちをぼかして貼る
  *     → 口パクやまばたきをしても、体がピクピクしない
  *  4. 目2種 × 口3種 = 6コマと、一服ポーズ1コマを書き出す
+ *  5. 表情（喜怒哀楽・バキ顔）: art/f-*.png の「顔ぜんぶ」を貼る。表情の絵は、ふつうの土台をもとに描いたものを
+ *     どの衣装にも使う（衣装の土台がふつうの土台とちがうところ＝フードや帽子には貼らない）
  */
 import sharp from 'sharp';
 import fs from 'node:fs';
@@ -35,8 +37,19 @@ const PATCH = {
   eyeR: { cx: 606, cy: 433, rx: 100, ry: 62 },
   mouth: { cx: 508, cy: 516, rx: 76, ry: 76 },
 };
-/** だ円の中心からこの割合までは差分の絵そのまま。そこから外へ向かって土台の絵になじませる */
+/** だ円の中心からこの割合までは差分の絵そのまま。そこから外へ向かって土台の絵になじませる（だ円ごとに solid で変えられる） */
 const SOLID = 0.62;
+
+/** 表情の絵を貼る場所（顔ぜんぶ）。ほっぺや汗まで入るように大きくとり、ぼかしの帯は細くする */
+const FACE_PATCH = { cx: 508, cy: 455, rx: 262, ry: 180, solid: 0.84 };
+/** 表情。closed = 口を閉じた顔、open = しゃべっているときの顔（なければ、しゃべっても口は変えない） */
+const EXPRESSIONS = [
+  { id: 'joy', closed: 'f-joy.png', open: 'f-joy-open.png' },
+  { id: 'angry', closed: 'f-angry.png', open: 'f-angry-open.png' },
+  { id: 'sad', closed: 'f-sad.png', open: 'f-sad-open.png' },
+  { id: 'fun', closed: 'f-fun.png', open: 'f-fun-open.png' },
+  { id: 'baki', closed: 'f-baki.png' },
+];
 
 /** アプリが使う目印（土台の絵の上の座標） */
 const META = {
@@ -51,6 +64,7 @@ const IPPUKU_CIG = { x: 384, y: 515 };
 /** きせかえごとに、ふつうの絵とちがう目印（そでや小物で、タバコの位置が少し変わる。できたコマを grid.mjs で測って書く） */
 const OUTFIT_META = {
   parka: { cig: { x: 209, y: 609 }, ippukuCig: { x: 412, y: 526 } },
+  detective: { cig: { x: 207, y: 613 }, ippukuCig: { x: 407, y: 528 } },
 };
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -228,17 +242,23 @@ async function align(base, vari, name, region, skip) {
   return shift(v, f.dx, f.dy);
 }
 
-/** dst の上に、src の patches のところだけを、ふちをぼかして貼る */
-function paste(dst, src, patches) {
+/**
+ * dst の上に、src の patches のところだけを、ふちをぼかして貼る。
+ * mask（0〜1、ピクセルごと）があれば、そのぶんだけ貼る（0 のところは dst のまま）。src が透明なところも dst のまま
+ */
+function paste(dst, src, patches, mask = null) {
   const out = new Uint8ClampedArray(dst);
   for (const p of patches) {
-    const x0 = Math.floor(p.cx - p.rx), x1 = Math.ceil(p.cx + p.rx), y0 = Math.floor(p.cy - p.ry), y1 = Math.ceil(p.cy + p.ry);
+    const solid = p.solid ?? SOLID;
+    const x0 = Math.max(0, Math.floor(p.cx - p.rx)), x1 = Math.min(S - 1, Math.ceil(p.cx + p.rx));
+    const y0 = Math.max(0, Math.floor(p.cy - p.ry)), y1 = Math.min(S - 1, Math.ceil(p.cy + p.ry));
     // 色あわせ: ぼかしの帯で「土台 − 差分」の平均をとり、差分の側に足す（絵ごとの明るさのわずかな違いを消す）
     const off = [0, 0, 0]; let n = 0;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const dx = (x - p.cx) / p.rx, dy = (y - p.cy) / p.ry, d = Math.sqrt(dx * dx + dy * dy);
-      if (d < SOLID || d > 1) continue;
+      if (d < solid || d > 1) continue;
       const i = (y * S + x) * 4;
+      if (src[i + 3] < 250 || dst[i + 3] < 250 || (mask && mask[y * S + x] < 0.9)) continue;
       const e = [dst[i] - src[i], dst[i + 1] - src[i + 1], dst[i + 2] - src[i + 2]];
       if (Math.abs(e[0]) + Math.abs(e[1]) + Math.abs(e[2]) > 60) continue; // 線がかかっているところは数えない
       off[0] += e[0]; off[1] += e[1]; off[2] += e[2]; n++;
@@ -247,13 +267,73 @@ function paste(dst, src, patches) {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const dx = (x - p.cx) / p.rx, dy = (y - p.cy) / p.ry, d = Math.sqrt(dx * dx + dy * dy);
       if (d >= 1) continue;
-      let w = d <= SOLID ? 1 : 1 - (d - SOLID) / (1 - SOLID);
+      let w = d <= solid ? 1 : 1 - (d - solid) / (1 - solid);
       w = w * w * (3 - 2 * w); // なめらかに
       const i = (y * S + x) * 4;
+      w *= src[i + 3] / 255;
+      if (mask) w *= mask[y * S + x];
+      if (w <= 0) continue;
       for (let c = 0; c < 3; c++) out[i + c] = out[i + c] * (1 - w) + (src[i + c] + off[c]) * w;
     }
   }
   return out;
+}
+
+/** 2値の地図の、四角いまどの中の合計（積分画像） */
+function boxSum(bin, r) {
+  const W1 = S + 1, I = new Int32Array(W1 * W1);
+  for (let y = 0; y < S; y++) { let row = 0; for (let x = 0; x < S; x++) { row += bin[y * S + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row; } }
+  const out = new Int32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const x0 = Math.max(0, x - r), x1 = Math.min(S, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(S, y + r + 1);
+    out[y * S + x] = I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0];
+  }
+  return out;
+}
+/** けずる: まどの中が全部 1 のところだけ 1 */
+function shrink(bin, r) { const s = boxSum(bin, r), a = (2 * r + 1) ** 2, o = new Uint8Array(S * S); for (let j = 0; j < S * S; j++) { const x = j % S, y = (j / S) | 0; const w = (Math.min(S, x + r + 1) - Math.max(0, x - r)) * (Math.min(S, y + r + 1) - Math.max(0, y - r)); o[j] = s[j] === w && w > 0 && a > 0 ? 1 : 0; } return o; }
+/** 広げる: まどの中に 1 があれば 1 */
+function grow(bin, r) { const s = boxSum(bin, r), o = new Uint8Array(S * S); for (let j = 0; j < S * S; j++) o[j] = s[j] > 0 ? 1 : 0; return o; }
+
+/**
+ * 衣装の土台が、ふつうの土台と「同じ」ところ（＝顔の毛のまま）を 1、ちがうところ（フード・帽子など）を 0 にした地図。
+ * 色の差をぼかしてから決めるので、筆のタッチの細かいちがいは「同じ」になり、服のふちの少し外まで 0 になる
+ */
+async function sameMask(a, b) {
+  const N = S * S;
+  const diff = Buffer.alloc(N);
+  for (let j = 0, i = 0; j < N; j++, i += 4) {
+    const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) * 3;
+    diff[j] = Math.min(255, d);
+  }
+  const gray = (buf) => sharp(buf, { raw: { width: S, height: S, channels: 1 } });
+  const bl = await gray(diff).blur(2).extractChannel(0).raw().toBuffer();
+  let bin = new Uint8Array(N);
+  for (let j = 0; j < N; j++) bin[j] = bl[j] > 67 ? 1 : 0;
+  // 細い線（眉・目・りんかくが数ピクセルずれただけのところ）を消して、太いかたまり（帽子・フード・服）だけ残す。
+  // 半径 R で「けずって」から「広げる」（オープニング）。線は消え、太いものは元の形にもどる
+  const R = 8;
+  bin = grow(shrink(bin, R), R);
+  // 小さいかたまりも「同じ」にもどす
+  const MIN_AREA = 4000;
+  const seen = new Uint8Array(N);
+  const keep = Buffer.alloc(N);
+  for (let j0 = 0; j0 < N; j0++) {
+    if (!bin[j0] || seen[j0]) continue;
+    const comp = [j0]; seen[j0] = 1;
+    for (let k = 0; k < comp.length; k++) {
+      const j = comp[k], x = j % S, y = (j / S) | 0;
+      for (const n of [x > 0 ? j - 1 : -1, x < S - 1 ? j + 1 : -1, y > 0 ? j - S : -1, y < S - 1 ? j + S : -1]) {
+        if (n >= 0 && bin[n] && !seen[n]) { seen[n] = 1; comp.push(n); }
+      }
+    }
+    if (comp.length >= MIN_AREA) for (const j of comp) keep[j] = 255;
+  }
+  // ふちを少し外へ広げて（服のりんかくのにじみまで守る）、なめらかにする
+  const soft = await gray(keep).blur(4).extractChannel(0).raw().toBuffer();
+  const m = new Float32Array(N);
+  for (let j = 0; j < N; j++) { const t = clamp01(soft[j] / 90); m[j] = 1 - t * t * (3 - 2 * t); }
+  return m;
 }
 
 const raw = (px) => sharp(Buffer.from(px.buffer, px.byteOffset, px.length), { raw: { width: S, height: S, channels: 4 } });
@@ -313,9 +393,39 @@ for (const [ename, e] of Object.entries(eyeFrames)) {
 }
 if (al.ippuku) { await save(al.ippuku, 'ippuku.png'); made.push({ name: 'ippuku.png', px: al.ippuku }); }
 
+// 表情: ふつうの土台に合わせてから、顔ぜんぶを貼る。衣装なら、ふつうの土台と同じところ（顔の毛）にだけ貼る
+const mainBase = OUTFIT ? chroma(await load('01-base.png', MAIN_ART)) : base;
+const mask = OUTFIT ? await sameMask(base, mainBase) : null;
+const BODY_ALL = { x0: 200, y0: 70, x1: 790, y1: 960 };
+const faces = {};
+console.log('表情:');
+for (const ex of EXPRESSIONS) {
+  const n = [];
+  for (const file of [ex.closed, ex.open]) {
+    if (!file) break;
+    const px = await load(file, MAIN_ART);
+    if (!px) break;
+    const a = await align(mainBase, chroma(px), `${ex.id}/${file}`, BODY_ALL, [FACE_PATCH]);
+    const out = paste(base, a, [FACE_PATCH], mask);
+    const name = `face-${ex.id}-${n.length}.png`;
+    await save(out, name);
+    made.push({ name, px: out });
+    n.push(name);
+  }
+  if (n.length) faces[ex.id] = n.length;
+  else console.log(`  ${ex.id}: 絵がないので、とばす`);
+}
+if (mask) {
+  // 確認用: 表情を貼れる場所（白）。フードや帽子が黒になっていればよい
+  const g = Buffer.alloc(S * S);
+  for (let j = 0; j < S * S; j++) g[j] = Math.round(mask[j] * 255);
+  await sharp(g, { raw: { width: S, height: S, channels: 1 } }).png().toFile(path.join(ART, 'check-face-mask.png'));
+}
+
 META.ippukuCig = IPPUKU_CIG;
 Object.assign(META, OUTFIT_META[OUTFIT] || {});
 META.hasIppuku = !!al.ippuku;
+META.faces = faces; // 表情の名前 → コマの数（1 = 口を閉じた顔だけ、2 = しゃべる顔もある）
 META.bbox = { x0: bb.x0, y0: bb.y0, x1: bb.x1, y1: bb.y1 };
 fs.writeFileSync(path.join(OUT, 'meta.json'), JSON.stringify(META, null, 2) + '\n');
 

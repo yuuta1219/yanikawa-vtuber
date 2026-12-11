@@ -6,6 +6,7 @@
  *  - 耳が動く。頭の動きに少しおくれてしなり、たまに、ぴこっと動く（折れはしない）
  *  - タバコの煙を出す。だまっていると、たまに一服する
  *  - きせかえ（OUTFITS）。衣装ごとに、同じ 7 コマをもつ
+ *  - 表情（EXPRESSIONS）: 喜・怒・哀・楽・バキ顔。キーかボタンで切りかえる。表情のあいだは、まばたきしない
  * 絵は avatar/ の 7 コマ（scripts/build-frames.mjs が作る）。体はどのコマも同じなので、切りかえてもずれない。
  *
  * 画面は2つある:
@@ -55,6 +56,16 @@ function save() {
 const OUTFITS = {
   normal: { name: 'ふつう', dir: 'avatar' },
   parka: { name: 'パーカー', dir: 'avatar/parka' },
+  detective: { name: '名探偵', dir: 'avatar/detective' },
+};
+/** 表情。key は切りかえるキー（もう一回押すと、ふつうにもどる）。絵は衣装ごとに face-<id>-<0|1>.png（scripts/build-frames.mjs が作る） */
+const EXPRESSIONS = {
+  normal: { name: 'ふつう', key: 'KeyN', label: 'N' },
+  joy: { name: '喜', key: 'KeyA', label: 'A' },
+  angry: { name: '怒', key: 'KeyS', label: 'S' },
+  sad: { name: '哀', key: 'KeyD', label: 'D' },
+  fun: { name: '楽', key: 'KeyF', label: 'F' },
+  baki: { name: 'バキ', key: 'KeyG', label: 'G' },
 };
 async function loadImg(src) {
   const img = new Image();
@@ -69,14 +80,19 @@ function loadOutfit(id) {
     const meta = await (await fetch(`${dir}/meta.json`)).json();
     const frames = { open: [], blink: [] };
     await Promise.all(['open', 'blink'].flatMap((e) => [0, 1, 2].map(async (m) => { frames[e][m] = await loadImg(`${dir}/${e}-${m}.png`); })));
-    return { meta, frames, ippukuImg: meta.hasIppuku ? await loadImg(`${dir}/ippuku.png`) : null };
+    // 表情は、なくても動く（読めなかった表情は、ふつうの顔で出す）
+    const faces = {};
+    await Promise.all(Object.entries(meta.faces || {}).map(async ([id, n]) => {
+      try { faces[id] = await Promise.all(Array.from({ length: n }, (_, i) => loadImg(`${dir}/face-${id}-${i}.png`))); } catch { delete faces[id]; }
+    }));
+    return { meta, frames, faces, ippukuImg: meta.hasIppuku ? await loadImg(`${dir}/ippuku.png`) : null };
   })());
 }
-// いま着ている衣装の絵。meta: 目印の位置、frames: 目2種 × 口3種、ippukuImg: 一服のポーズ
-let meta, frames, ippukuImg;
+// いま着ている衣装の絵。meta: 目印の位置、frames: 目2種 × 口3種、faces: 表情、ippukuImg: 一服のポーズ
+let meta, frames, faces, ippukuImg;
 if (!OUTFITS[set.outfit]) set.outfit = 'normal';
-try { ({ meta, frames, ippukuImg } = await loadOutfit(set.outfit)); }
-catch { set.outfit = 'normal'; ({ meta, frames, ippukuImg } = await loadOutfit('normal')); } // 絵がまだ作られていない衣装は、ふつうにもどす
+try { ({ meta, frames, faces, ippukuImg } = await loadOutfit(set.outfit)); }
+catch { set.outfit = 'normal'; ({ meta, frames, faces, ippukuImg } = await loadOutfit('normal')); } // 絵がまだ作られていない衣装は、ふつうにもどす
 const S = meta.size;
 let wearing = set.outfit; // いま画面に出ている衣装
 /** 着がえる。絵を読みこみおわってから切りかえる（それまでは、いまの衣装のまま）。読みこめなければ、着がえない */
@@ -86,7 +102,7 @@ async function wear(id) {
   let o;
   try { o = await loadOutfit(id); } catch { delete loaded[id]; if (set.outfit === id) set.outfit = wearing; return; }
   if (set.outfit !== id) return; // 読みこんでいるあいだに、また着がえた
-  ({ meta, frames, ippukuImg } = o);
+  ({ meta, frames, faces, ippukuImg } = o);
   wearing = id;
   if (!ippukuImg && st.pose !== 'normal') st.pose = 'normal';
 }
@@ -239,8 +255,18 @@ const st = {
   eyes: 0, nextBlink: 1.5, blinkEnd: 0,
   pose: 'normal', poseAt: 0, poseEnd: 0, poseAuto: false, idleGap: 14 + Math.random() * 10,
   hop: 0, hopV: 0,
+  expr: 'normal', exprAt: -1e9, // 表情と、それに変えた時刻
   fakeUntil: 0, keyM: false, tracked: false,
 };
+/** 表情を変える。同じ表情をもう一回えらぶと、ふつうにもどる */
+function express(id, toggle = true) {
+  if (!EXPRESSIONS[id]) return;
+  const next = toggle && id === st.expr ? 'normal' : id;
+  if (next === st.expr) return;
+  st.expr = next; st.exprAt = st.t;
+  if (next !== 'normal') { st.eyes = 0; if (st.pose === 'ippuku') { st.pose = 'normal'; } }
+  if (!VIEW) syncUI();
+}
 const wisps = []; // タバコの先からのぼる細い煙
 const puffs = []; // 「ふう…」と吐く煙
 let wispDebt = 0, puffDebt = 0;
@@ -327,7 +353,7 @@ const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 
 /** 設定の画面: いまの動きを送る（数だけ。音もカメラの映像も送らない） */
 function sendState() {
   link.send({ m: st.mouth, e: st.eyes, p: st.pose, a: r3(st.t - st.poseAt), h: r2(st.hop), r: r2(face.roll), y: r3(face.yaw), i: r3(face.pitch), f: set.flip, s: set.smoke, w: set.sway, g: set.move,
-    q: [r2(ears[0].a), r2(ears[1].a)], o: set.outfit });
+    q: [r2(ears[0].a), r2(ears[1].a)], o: set.outfit, x: st.expr });
 }
 /** 配信用の画面: 届いた動きをそのまま使う（頭の向きだけ、コマの間をなめらかにつなぐ） */
 function follow(dt) {
@@ -347,10 +373,12 @@ function follow(dt) {
   const q = Array.isArray(m.q) ? m.q : [];
   ears.forEach((e, i) => { e.a += (num(q[i], -24, 24, 0) - e.a) * ease; });
   if (typeof m.o === 'string' && m.o !== set.outfit) wear(m.o);
+  if (typeof m.x === 'string' && m.x !== st.expr && Object.hasOwn(EXPRESSIONS, m.x)) express(m.x, false);
 }
 
 function ippuku(auto = false) {
   if (!ippukuImg || st.pose !== 'normal') return;
+  if (!auto && st.expr !== 'normal') express('normal'); // 自分で一服したら、表情はふつうにもどす
   st.pose = 'ippuku'; st.poseAt = st.t; st.poseEnd = st.t + 1.9; st.poseAuto = auto;
 }
 
@@ -390,13 +418,14 @@ function update(dt) {
   if (m !== st.mouth && t - st.mouthAt > 0.045) { st.mouth = m; st.mouthAt = t; }
   st.quiet = st.mouth > 0 ? 0 : st.quiet + dt;
 
-  // まばたき（勝手に、2〜6秒に1回。たまに2回つづけて）
-  if (st.eyes === 0 && t >= st.nextBlink) { st.eyes = 1; st.blinkEnd = t + 0.12; }
+  // まばたき（勝手に、2〜6秒に1回。たまに2回つづけて）。表情のあいだは、しない
+  if (st.expr !== 'normal') { st.eyes = 0; st.nextBlink = Math.max(st.nextBlink, t + 0.8); }
+  else if (st.eyes === 0 && t >= st.nextBlink) { st.eyes = 1; st.blinkEnd = t + 0.12; }
   else if (st.eyes === 1 && t >= st.blinkEnd) { st.eyes = 0; st.nextBlink = t + (Math.random() < 0.18 ? 0.16 : 2.2 + Math.random() * 4); }
 
   // 一服: 吸う（1.9秒）→ ふう…と吐く（1.3秒）→ もどる
   if (st.pose === 'normal') {
-    if (set.idle && st.quiet > st.idleGap) ippuku(true);
+    if (set.idle && st.quiet > st.idleGap && st.expr === 'normal') ippuku(true);
   } else if (st.pose === 'ippuku') {
     // 勝手に吸いはじめたときは、しゃべりだしたらすぐやめる
     if (t >= st.poseEnd || (st.poseAuto && st.mouth > 0 && t - st.poseAt > 0.3)) { st.pose = 'exhale'; st.poseAt = t; st.poseEnd = t + 1.3; }
@@ -424,8 +453,10 @@ function draw(dt) {
   ctx.clearRect(0, 0, cv.width, cv.height);
 
   let img;
+  const fx = st.expr !== 'normal' && faces[st.expr];
   if (st.pose === 'ippuku') img = ippukuImg;
   else if (st.pose === 'exhale') img = frames.blink[Math.max(st.mouth, t - st.poseAt < 0.95 ? 1 : 0)];
+  else if (fx) img = fx[st.mouth > 0 && fx.length > 1 ? 1 : 0]; // 表情: 口を閉じた顔か、しゃべる顔
   else img = frames[st.eyes ? 'blink' : 'open'][st.mouth];
 
   // 顔の動きを、絵の動きにする。動かすのは頭と耳だけで、体の位置・大きさ・かたむきは変えない
@@ -436,8 +467,12 @@ function draw(dt) {
   const breath = set.sway ? Math.sin((t * Math.PI * 2) / 3.6) : 0;
   const sy = 1 + breath * 0.01 + st.hop * 0.0012;
   const sx = 1 - breath * 0.006;
+  // バキ顔になった瞬間だけ、ガクガクっとふるえる（0.4 秒）
+  const sa = st.expr === 'baki' ? t - st.exprAt : 1;
+  const shake = sa >= 0 && sa < 0.4 ? (1 - sa / 0.4) * 9 * k : 0;
+  const jx = shake ? Math.sin(t * 95) * shake : 0, jy = shake ? Math.cos(t * 71) * shake * 0.5 : 0;
   const M = new DOMMatrix()
-    .translate(W / 2 + set.x * W + (meta.foot.x - S / 2) * k * f, H / 2 + set.y * H + (meta.foot.y - S / 2) * k - st.hop * k)
+    .translate(W / 2 + set.x * W + (meta.foot.x - S / 2) * k * f + jx, H / 2 + set.y * H + (meta.foot.y - S / 2) * k - st.hop * k + jy)
     .scale(k * sx * f, k * sy)
     .translate(-meta.foot.x, -meta.foot.y);
   /** 絵の上の点が、画面のどこに来るか（ゆがみも入れる） */
@@ -502,6 +537,7 @@ function draw(dt) {
 // ---- 設定の画面 ----
 const body = document.body;
 const ui = { t1: $('#t1'), t2: $('#t2'), gain: $('#gain'), scale: $('#scale'), move: $('#move'), flip: $('#flip'), smoke: $('#smoke'), sway: $('#sway'), idle: $('#idle'), ears: $('#ears') };
+$('#expr-row').replaceChildren(...Object.entries(EXPRESSIONS).map(([id, x]) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.expr = id; b.textContent = `${x.name}（${x.label}）`; return b; }));
 $('#outfit-row').replaceChildren(...Object.entries(OUTFITS).map(([id, o], i) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.outfit = id; b.textContent = `${o.name}（${i + 1}）`; return b; }));
 function syncUI() {
   body.dataset.bg = set.bg;
@@ -509,6 +545,7 @@ function syncUI() {
   body.classList.toggle('clean', VIEW || !set.panel);
   for (const b of document.querySelectorAll('#bg-row button')) b.setAttribute('aria-pressed', String(b.dataset.bg === set.bg));
   for (const b of document.querySelectorAll('#outfit-row button')) b.setAttribute('aria-pressed', String(b.dataset.outfit === set.outfit));
+  for (const b of document.querySelectorAll('#expr-row button')) b.setAttribute('aria-pressed', String(b.dataset.expr === st.expr));
   ui.t1.value = set.t1; ui.t2.value = set.t2; ui.gain.value = set.gain; ui.scale.value = set.scale; ui.move.value = set.move;
   ui.flip.checked = set.flip; ui.smoke.checked = set.smoke; ui.sway.checked = set.sway; ui.idle.checked = set.idle; ui.ears.checked = set.ears;
   $('#t1-out').textContent = Math.round(set.t1 * 100);
@@ -529,6 +566,7 @@ ui.move.addEventListener('input', () => { set.move = +ui.move.value; changed(); 
 for (const k of ['flip', 'smoke', 'sway', 'idle', 'ears']) ui[k].addEventListener('change', () => { set[k] = ui[k].checked; changed(); });
 $('#bg-row').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { set.bg = b.dataset.bg; changed(); } });
 $('#outfit-row').addEventListener('click', async (e) => { const b = e.target.closest('button'); if (b) { await wear(b.dataset.outfit); changed(); } });
+$('#expr-row').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) express(b.dataset.expr, false); });
 $('#ear-p').addEventListener('click', () => piko());
 $('#ippuku').addEventListener('click', () => ippuku());
 $('#reset').addEventListener('click', () => { set.x = 0; set.y = 0; set.scale = 1; changed(); });
@@ -567,7 +605,7 @@ cv.addEventListener('pointercancel', drop);
 cv.addEventListener('wheel', (e) => { e.preventDefault(); set.scale = clamp(set.scale * Math.exp(-e.deltaY * 0.0015), 0.2, 2.5); changed(); }, { passive: false });
 
 // キー: Space = 一服、H = 設定を出す・かくす、C = いまの姿勢を正面にする、M = 押しているあいだ口パクのテスト、
-//       W = 耳をぴこぴこ、1 / 2 … = きせかえ
+//       W = 耳をぴこぴこ、1 / 2 … = きせかえ、A / S / D / F / G = 喜・怒・哀・楽・バキ（もう一回でもどる）、N = ふつうの顔
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Space') { e.preventDefault(); if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); if (!e.repeat) ippuku(); }
@@ -575,6 +613,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyC' && !e.repeat) recenter();
   else if (e.code === 'KeyM') st.keyM = true;
   else if (e.code === 'KeyW' && !e.repeat) piko();
+  else if (!e.repeat && !VIEW && Object.values(EXPRESSIONS).some((x) => x.key === e.code)) express(Object.keys(EXPRESSIONS).find((id) => EXPRESSIONS[id].key === e.code));
   else if (/^Digit[1-9]$/.test(e.code) && !e.repeat && !VIEW) { const id = Object.keys(OUTFITS)[+e.code.slice(5) - 1]; if (id) wear(id).then(changed); }
 });
 window.addEventListener('keyup', (e) => { if (e.code === 'KeyM') st.keyM = false; });
@@ -633,4 +672,4 @@ if (!VIEW) {
 }
 
 // 動きを手で確かめるための入口（コンソールから）: __yk.say(3) で 3 秒しゃべるふり、__yk.ippuku() で一服
-window.__yk = { st, set, face, ears, piko, wear, link, view: VIEW, remote: () => remote, say: (sec = 2) => { st.fakeUntil = st.t + sec; }, ippuku: () => ippuku(), mic: () => (audio ? audio.ac.state : 'off'), cam: () => !!cam, warp: () => !!warp?.ok };
+window.__yk = { st, set, face, ears, piko, wear, express, link, view: VIEW, remote: () => remote, say: (sec = 2) => { st.fakeUntil = st.t + sec; }, ippuku: () => ippuku(), mic: () => (audio ? audio.ac.state : 'off'), cam: () => !!cam, warp: () => !!warp?.ok };

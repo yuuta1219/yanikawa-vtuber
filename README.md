@@ -29,7 +29,8 @@ npm start     # http://localhost:5188 。最初の1回だけ、顔を読みと�
 | 操作 | できること |
 |---|---|
 | `Space` | 一服する（吸う → ふう…） |
-| `1` `2` | きせかえ（ふつう・パーカー） |
+| `1` `2` `3` | きせかえ（ふつう・パーカー・名探偵） |
+| `N` `A` `S` `D` `F` `G` | 表情（ふつう・喜・怒・哀・楽・ばきっ）。同じキーでふつうにもどる |
 | `W` | 耳をぴこぴこ動かす |
 | `C` | いまの姿勢を「正面」にする（カメラ） |
 | `M` を押しているあいだ | マイクなしで口パクを試す |
@@ -93,6 +94,16 @@ npm start     # http://localhost:5188 。最初の1回だけ、顔を読みと�
 このウィンドウをほかのウィンドウで完全にかくしたり最小化したりすると、ブラウザが絵を止める。OBS なら「ブラウザ」ソースのほうが確実。
 
 設定の画面は、URL で設定を指定することもできる（例: `http://localhost:5188/?bg=green&cam=1&scale=1.2`）。使える名前は `public/app.js` の先頭に書いてある。
+
+## ネットに置く（Vercel）
+https://yanikawa-vtuber.vercel.app （配信用は `/view`）
+
+```bash
+npm run build:static          # dist/ に静的なファイルだけを集める（MediaPipe も入れる）
+cd dist && vercel deploy --prod
+```
+Vercel には WebSocket の中つぎがないので、設定の画面から `/view` へ動きが届くのは、**同じブラウザの別タブ・別ウィンドウだけ**（BroadcastChannel）。OBS のブラウザソースには届かない。OBS で使うときは、手元の `npm start` の `/view` を使う。
+SNS のカード（OGP）は `public/index.html` の `og:*` と `public/ogp.jpg`（1200×630）。URL が変わったら `og:url` `og:image` も直す。
 
 ## 絵（コマ）
 `public/avatar/` に、背景が透明の PNG（1024×1024）が入っている。体はどのコマも同じなので、切りかえてもずれない。

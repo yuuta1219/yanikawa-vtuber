@@ -17,6 +17,13 @@
     "y": 515
   },
   "hasIppuku": true,
+  "faces": {
+    "joy": 2,
+    "angry": 2,
+    "sad": 2,
+    "fun": 2,
+    "baki": 1
+  },
   "bbox": {
     "x0": 202,
     "y0": 68,
